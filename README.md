@@ -9,7 +9,7 @@ Asistanlar arasında kıdeme göre, **sırayla ve adil** görev dağıtan bir we
 ## Nasıl çalışır
 
 - **Ayrı sıralar:** Her *görev türü + kıdem* çiftinin kendi sırası vardır. Örneğin 5. kıdemin patoloji sırası ile örneklem sırası birbirinden bağımsızdır.
-- **Görev yalnızca aşağı verilir:** "Ben kimim?" bölümünden kendini seçersin. Uygulama yalnızca senin altındaki kıdemleri açar. Hocalar "Listede yokum" seçeneğiyle her kıdeme görev verebilir.
+- **Görev yalnızca aşağı verilir:** "Ben kimim?" bölümünden kendini seçersin. Uygulama yalnızca senin altındaki kıdemleri açar. Hocalar (Ekip → Hocalar) sıraya girmez, tüm yetkilere sahiptir ve bir asistana dokunarak ona elle görev verebilir; elle verilen görev sırayı değiştirmez.
 - **İzinli:** Ekip sekmesinde "İzin" işaretlenen kişi, işaret kaldırılana kadar bütün sıralarda atlanır.
 - **Sonrakine aktar:** Görevi alan kişi müsait değilse görev sıradaki kişiye geçer. Sıra o kişiden devam eder.
 - **Geri al:** Yanlışlıkla verilen görev iptal edilir. Bu sırada arada başka görev verilmediyse sıra yine aynı kişide kalır.

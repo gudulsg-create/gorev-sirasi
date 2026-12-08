@@ -1,11 +1,11 @@
 import * as cfg from './firebase-config.js';
 const { firebaseConfig, teamId } = cfg;
 const vapidKey = cfg.vapidKey || '';
-export const APP_VERSION = '2.0.1';
+export const APP_VERSION = '2.0.2';
 const notifyUrl = cfg.notifyUrl || '';
 import { createBackend } from './backend.js';
 import { TAB_ORDER, swipeDirection, neighborTab } from './swipe.js';
-import { assign, cancel, passOn, nextPerson, queueOf, addPerson, movePerson, changeSeniority, promoteAll, defaultState, allowedSeniorities, monthKey, bumpStat, ranking, winners, prevMonth, dayKey, leaveOn, cleanLeaves, REACTIONS, setReaction, groupReactions, dueRecurring, runRecurring, issueDay, occurrenceKind, skipWeekend, addAnnouncement, removeAnnouncement, markAnnouncementsRead, reactAnnouncement, unreadCount, trophies, MAX_ANNOUNCEMENT_LEN } from './rotation.js';
+import { assign, assignDirect, addHoca, isHoca, displayName, isAvailable, cancel, passOn, nextPerson, queueOf, addPerson, movePerson, changeSeniority, promoteAll, defaultState, allowedSeniorities, monthKey, bumpStat, ranking, winners, prevMonth, dayKey, leaveOn, cleanLeaves, REACTIONS, setReaction, groupReactions, dueRecurring, runRecurring, issueDay, occurrenceKind, skipWeekend, addAnnouncement, removeAnnouncement, markAnnouncementsRead, reactAnnouncement, unreadCount, trophies, MAX_ANNOUNCEMENT_LEN } from './rotation.js';
 
 // ---------- Durum ----------
 let backend;
@@ -32,12 +32,12 @@ function mePerson() {
   const p = S().people.find((x) => x.id === session.personId);
   return p && p.pinHash && p.pinHash === session.pinHash ? p : null;
 }
-const isAdmin = () => !!mePerson() && mePerson().seniorityId === adminSenId();
+const isAdmin = () => !!mePerson() && (mePerson().seniorityId === adminSenId() || isHoca(mePerson()));
 /** Henüz PIN'i olan bir başasistan yoksa ilk kurulum aşamasıdır. */
 const setupMode = () => !S().people.some((p) => p.seniorityId === adminSenId() && p.pinHash);
 /** Ekip ve ayarları değiştirme yetkisi: başasistan (ya da ekip henüz boşsa herkes). */
 const canManage = () => isAdmin() || !S().people.length;
-const canPassOn = (a) => isAdmin() || (!!mePerson() && a.byId === mePerson().id);
+const canPassOn = (a) => !a.manual && (isAdmin() || (!!mePerson() && a.byId === mePerson().id));
 const canToggleDone = (a) => isAdmin() || (!!mePerson() && (a.byId === mePerson().id || a.personId === mePerson().id));
 
 async function hashPin(personId, pin) {
@@ -75,6 +75,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const S = () => data.state;
 const typeName = (id) => S().taskTypes.find((t) => t.id === id)?.name ?? 'Silinmiş görev türü';
 const senName = (id) => S().seniorities.find((s) => s.id === id)?.name ?? '—';
+const roleName = (p) => (isHoca(p) ? 'Hoca' : senName(p?.seniorityId));
 const fmtDay = (day) => {
   const [y, m, d] = day.split('-').map(Number);
   return new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d));
@@ -230,7 +231,7 @@ function render() {
   const meBtn = document.getElementById('me-btn');
   if (mp) {
     meBtn.replaceChildren(avatar(mp, 26), h('span', { class: 'me-text' }, mp.name));
-    meBtn.title = `${mp.name} · ${senName(mp.seniorityId)}`;
+    meBtn.title = `${displayName(mp)} · ${roleName(mp)}`;
   } else {
     meBtn.textContent = 'Giriş yap';
     meBtn.removeAttribute('title');
@@ -359,7 +360,7 @@ function openLeaderboard(month) {
       return h('li', { class: x.count === topCount ? 'top' : '', onclick: () => p && openProfile(p.id), style: p ? 'cursor:pointer' : '' },
         h('span', { class: 'rank' }, x.count === topCount ? '🏆' : String(i + 1)),
         avatar(p || { id: x.personId, name: '?' }, 36),
-        h('span', { class: 'leader-name' }, p?.name ?? 'Eski ekip üyesi', p ? h('small', { class: 'muted' }, senName(p.seniorityId)) : null),
+        h('span', { class: 'leader-name' }, p?.name ?? 'Eski ekip üyesi', p ? h('small', { class: 'muted' }, roleName(p)) : null),
         h('strong', {}, String(x.count)),
       );
     }) : [h('li', { class: 'muted' }, 'Bu ay henüz tamamlanan görev yok.')]));
@@ -589,7 +590,7 @@ async function give(type, sen, note, dueDate = null) {
   }
   if (!allowedSeniorities(S(), mp.id).includes(sen.id)) return toast('Yalnızca alt kıdemlere görev verebilirsin.');
   const r = await run((state) => {
-    const out = assign(state, type.id, sen.id, { id: uid(), by: mp.name, byId: mp.id, note, dueDate });
+    const out = assign(state, type.id, sen.id, { id: uid(), by: displayName(mp), byId: mp.id, note, dueDate });
     return { state: out.state, add: out.assignment };
   });
   if (!r) return;
@@ -894,7 +895,7 @@ function openProfile(personId) {
       avatar(p, 96),
       h('div', {},
         h('h3', {}, p.name),
-        h('span', { class: 'muted' }, senName(p.seniorityId)),
+        h('span', { class: 'muted' }, roleName(p)),
         cups.length ? h('span', { class: 'cups', title: cups.map(monthLabel).join(', ') }, '🏆'.repeat(Math.min(cups.length, 5)), ` ${cups.length} kez ayın elemanı`) : null,
         now ? h('span', { class: 'leave-tag' }, `🌴 İzinde · ${fmtDay(now.to)}'e kadar`)
           : p.active === false ? h('span', { class: 'leave-tag' }, '🌴 İzinli')
@@ -916,7 +917,8 @@ function openProfile(personId) {
   openDialog(null, body, {
     cancelText: 'Kapat',
     extra: [
-      isAdmin() && h('button', { type: 'button', class: 'btn', onclick: () => editPerson(p) }, 'Düzenle'),
+      isHoca(mePerson()) && !isHoca(p) && h('button', { type: 'button', class: 'btn primary', onclick: () => directAssign(p) }, 'Görev ver'),
+      isAdmin() && h('button', { type: 'button', class: 'btn', onclick: () => (isHoca(p) ? editHoca(p) : editPerson(p)) }, 'Düzenle'),
       mePerson()?.id === p.id && h('button', { type: 'button', class: 'btn', onclick: openAccount }, 'Hesabım'),
     ].filter(Boolean),
   });
@@ -962,7 +964,7 @@ function assignmentItem(a, { compact = false } = {}) {
   return h('li', { class: `asg ${a.status === 'iptal' ? 'cancelled' : ''} ${late ? 'late' : ''}` },
     h('div', { class: 'asg-main' },
       h('div', { class: 'asg-title' }, h('button', { class: 'asg-who linkish', onclick: () => openProfile(a.personId), 'aria-label': `${a.personName} profili` }, avatar(a.personId, 28), h('strong', {}, a.personName)), h('span', { class: `badge s-${a.status}` }, status)),
-      h('span', {}, `${a.typeName} · ${a.seniorityName}`),
+      h('span', {}, `${a.typeName} · ${a.seniorityName}${a.manual ? ' · elle verildi' : ''}`),
       h('span', { class: 'muted small' }, `${fmtDate(a.createdAt)}${a.by ? ' · veren: ' + a.by : ''}`),
       a.skipped?.length ? h('span', { class: 'muted small' }, `↪ ${a.skipped.map((x) => x.personName).join(', ')} yerine aktarıldı`) : null,
       dueBadge(a),
@@ -1036,9 +1038,28 @@ function teamView() {
   }, name, sen, h('button', { class: 'btn primary' }, 'Ekle'));
 
   const manage = canManage();
+  const hocas = s.people.filter(isHoca).sort((a, b) => a.order - b.order);
+  const hName = h('input', { name: 'hname', required: true, maxlength: '60', placeholder: 'Hocanın adı soyadı', autocomplete: 'off' });
+  const hTitle = h('select', { name: 'htitle', 'aria-label': 'Ünvan' }, HOCA_TITLES.map((t) => h('option', { value: t, selected: t === 'Doç. Dr.' }, t)));
+  const hocaForm = h('form', {
+    class: 'add-form',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const n = hName.value.trim();
+      if (!n) return;
+      const title = hTitle.value;
+      await update((st) => addHoca(st, { id: uid(), name: n, title }), `${title} ${n} eklendi`);
+    },
+  }, hName, hTitle, h('button', { class: 'btn primary' }, 'Ekle'));
   return h('section', {},
+    hocas.length || manage ? h('div', { class: 'sen-group' },
+      h('h2', {}, 'Hocalar ', h('span', { class: 'muted' }, `(${hocas.length})`)),
+      hocas.length ? h('ul', { class: 'people' }, hocas.map((p) => hocaRow(p, manage))) : null,
+      manage ? hocaForm : null,
+      h('p', { class: 'muted small' }, 'Hocalar sıraya girmez; tüm yetkilere sahiptir. Bir asistana dokunarak ona elle görev verebilirler.'),
+    ) : null,
     manage ? h('h2', {}, 'Asistan ekle') : null,
-    manage ? form : h('p', { class: 'muted small' }, 'Ekibi yalnızca başasistan düzenleyebilir.'),
+    manage ? form : h('p', { class: 'muted small' }, 'Ekibi yalnızca başasistan ve hocalar düzenleyebilir.'),
     s.seniorities.map((x) => {
       const q = queueOf(s, x.id);
       return h('div', { class: 'sen-group' },
@@ -1064,7 +1085,9 @@ function personRow(p, i, n, manage) {
     })(),
     h('span', { class: 'muted small' }, summary || 'Henüz görev yok'),
   );
-  const who = h('button', { class: 'person-open', 'aria-label': `${p.name} profili`, onclick: () => openProfile(p.id) }, avatar(p, 36), main);
+  // Hoca bir asistana dokununca doğrudan ona elle görev verir.
+  const direct = isHoca(mePerson());
+  const who = h('button', { class: 'person-open', 'aria-label': direct ? `${p.name} kişisine görev ver` : `${p.name} profili`, onclick: () => (direct ? directAssign(p) : openProfile(p.id)) }, avatar(p, 36), main);
   if (!manage) return h('li', { class: `person ${p.active === false ? 'away' : ''}` }, who);
   return h('li', { class: `person ${p.active === false ? 'away' : ''}` },
     who,
@@ -1082,6 +1105,77 @@ function personRow(p, i, n, manage) {
       h('button', { class: 'icon-btn', 'aria-label': 'Düzenle', onclick: () => editPerson(p) }, '✎'),
     ),
   );
+}
+
+// --- Hocalar ---
+const HOCA_TITLES = ['Prof. Dr.', 'Doç. Dr.', 'Dr. Öğr. Üyesi', 'Öğr. Gör. Dr.', 'Uzm. Dr.'];
+function hocaRow(p, manage) {
+  const who = h('button', { class: 'person-open', 'aria-label': `${displayName(p)} profili`, onclick: () => openProfile(p.id) },
+    avatar(p, 36),
+    h('div', { class: 'person-main' }, h('strong', {}, displayName(p)), h('span', { class: 'muted small' }, 'Hoca · tüm yetkiler')));
+  if (!manage) return h('li', { class: 'person' }, who);
+  return h('li', { class: 'person' },
+    who,
+    h('button', { class: `pin-btn ${p.pinHash ? 'has' : ''}`, title: p.pinHash ? 'PIN var · yenisini ata' : 'PIN yok · ata', onclick: () => setPinFor(p) }, p.pinHash ? '🔑' : '🔑?'),
+    h('div', { class: 'person-actions' }, h('button', { class: 'icon-btn', 'aria-label': 'Düzenle', onclick: () => editHoca(p) }, '✎')),
+  );
+}
+function editHoca(p) {
+  const titles = HOCA_TITLES.includes(p.title) ? HOCA_TITLES : [p.title, ...HOCA_TITLES].filter(Boolean);
+  openDialog('Hocayı düzenle', h('div', { class: 'form-grid' },
+    photoPicker(p),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Ad soyad'), h('input', { name: 'name', required: true, maxlength: '60', value: p.name })),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Ünvan'), h('select', { name: 'title' }, titles.map((t) => h('option', { value: t, selected: t === p.title }, t)))),
+  ), {
+    extra: [h('button', { type: 'button', class: 'btn danger-ghost', onclick: async () => {
+      dlg.close();
+      if (!(await askConfirm(`${displayName(p)} ekipten çıkarılsın mı?`, 'Çıkar'))) return;
+      update((st) => ({ ...st, people: st.people.filter((x) => x.id !== p.id) }), `${displayName(p)} çıkarıldı`);
+    } }, 'Çıkar')],
+    onSubmit: async (fd) => {
+      const name = fd.get('name').trim();
+      const title = fd.get('title');
+      await update((st) => ({ ...st, people: st.people.map((x) => (x.id === p.id ? { ...x, name, title } : x)) }), 'Kaydedildi');
+    },
+  });
+}
+
+/** Hoca: seçtiği asistana sıraya bakmadan görev verir. Sıra değişmez. */
+function directAssign(p) {
+  const me = mePerson();
+  if (!isHoca(me)) return toast('Elle görev vermeyi yalnızca hocalar yapabilir.');
+  const s = S();
+  if (!s.taskTypes.length) return toast('Önce Ayarlar\'dan görev türü ekleyin.');
+  const due = h('input', { type: 'date', name: 'due', min: dayKey(), 'aria-label': 'Son gün' });
+  const quick = (label, n) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { due.value = n === null ? '' : addDays(n); } }, label);
+  const away = !isAvailable(p);
+  openDialog(`${p.name} kişisine görev ver`, h('div', { class: 'form-grid' },
+    h('div', { class: 'row' }, avatar(p, 44), h('div', {}, h('strong', {}, p.name), h('div', { class: 'muted small' }, senName(p.seniorityId)))),
+    away ? h('p', { class: 'late-note' }, 'Bu kişi şu an izinli görünüyor.') : null,
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Görev'),
+      h('select', { name: 'type', required: true }, s.taskTypes.map((t) => h('option', { value: t.id }, t.name)))),
+    h('div', { class: 'due-row' },
+      h('span', { class: 'field-label' }, 'Son gün'),
+      h('div', { class: 'chips' }, quick('Yok', null), quick('Bugün', 0), quick('Yarın', 1), quick('3 gün', 3), quick('1 hafta', 7)),
+      due),
+    h('input', { name: 'note', maxlength: '120', placeholder: 'Not (isteğe bağlı)', autocomplete: 'off' }),
+    h('small', { class: 'muted' }, 'Elle verilen görev sırayı değiştirmez; kişi kendi sırasında yerinde kalır. Nota hasta bilgisi yazmayın.'),
+  ), {
+    submitText: 'Görev ver',
+    extra: [h('button', { type: 'button', class: 'btn', onclick: () => openProfile(p.id) }, 'Profili gör')],
+    onSubmit: async (fd) => {
+      const meNow = mePerson();
+      if (!isHoca(meNow)) { toast('Elle görev vermeyi yalnızca hocalar yapabilir.'); return false; }
+      const r = await run((state) => {
+        const out = assignDirect(state, fd.get('type'), p.id, { id: uid(), by: displayName(meNow), byId: meNow.id, note: (fd.get('note') || '').trim(), dueDate: fd.get('due') || null });
+        return { state: out.state, add: out.assignment };
+      });
+      if (!r) return false;
+      notify('assignment', r.add.id);
+      showResult(r.add);
+      return false;
+    },
+  });
 }
 
 /** Başasistan: kişinin tarihli izinleri. Değişiklik hemen kaydedilir. */
@@ -1202,7 +1296,7 @@ function settingsView() {
   );
   const accountBlock = mePerson() && h('div', { class: 'settings-block' },
     h('h2', {}, 'Hesabım'),
-    h('p', {}, `${mePerson().name} · ${senName(mePerson().seniorityId)}`),
+    h('p', {}, `${displayName(mePerson())} · ${roleName(mePerson())}`),
     photoPicker(mePerson()),
     notifBlock(),
     h('div', { class: 'row wrap' },
@@ -1306,6 +1400,10 @@ function openLogin() {
   const pin2Wrap = h('div', { class: 'field' }, pin2);
   const select = h('select', { name: 'who', required: true, 'aria-label': 'Adın', onchange: () => sync() },
     h('option', { value: '' }, '— Adını seç —'),
+    (() => {
+      const hocas = s.people.filter(isHoca).sort((a, b) => a.order - b.order);
+      return hocas.length ? h('optgroup', { label: 'Hocalar' }, hocas.map((p) => h('option', { value: p.id }, displayName(p)))) : null;
+    })(),
     s.seniorities.map((x) => {
       const q = queueOf(s, x.id);
       return q.length ? h('optgroup', { label: x.name }, q.map((p) => h('option', { value: p.id }, p.name))) : null;
@@ -1352,7 +1450,7 @@ function openLogin() {
       pinFails = 0;
       saveSession({ personId: p.id, pinHash: hash });
       render();
-      toast(`Hoş geldin, ${p.name}`);
+      toast(`Hoş geldin, ${displayName(p)}`);
       setTimeout(checkRecurring, 500);
     },
   });
@@ -1375,7 +1473,7 @@ function openAccount() {
   const mp = mePerson();
   if (!mp) return openLogin();
   const body = h('div', { class: 'form-grid' },
-    h('p', {}, h('strong', {}, mp.name), ` · ${senName(mp.seniorityId)}`),
+    h('p', {}, h('strong', {}, displayName(mp)), ` · ${roleName(mp)}`),
     photoPicker(mp),
     notifBlock(),
     h('p', { class: 'muted small' }, 'PIN\'ini değiştirmek için mevcut PIN\'ini gir.'),

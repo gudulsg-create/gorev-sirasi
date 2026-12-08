@@ -115,6 +115,7 @@ export function cancel(state, a) {
  */
 export function passOn(state, a, day = dayKey()) {
   if (a.status !== 'aktif') throw new Error('Yalnızca aktif görevler aktarılabilir.');
+  if (a.manual) throw new Error('Elle verilen görev aktarılamaz; iptal edip başka kişiye verebilirsin.');
   const key = queueKey(a.typeId, a.seniorityId);
   if (!samePtr(state.pointers[key], a.pointer)) {
     throw new Error('Bu sırada daha sonra başka görev verilmiş; aktarma yapılamaz. Görevi iptal edip yeniden verebilirsiniz.');
@@ -138,6 +139,53 @@ export function passOn(state, a, day = dayKey()) {
 export function addPerson(state, { id, name, seniorityId }) {
   const order = state.people.reduce((m, p) => Math.max(m, p.order), 0) + 1;
   return { ...state, people: [...state.people, { id, name, seniorityId, order, active: true, pinHash: null, photo: null }] };
+}
+
+// ---------- Hocalar ----------
+/** Hoca: kıdemi yoktur, hiçbir sıraya girmez, tüm yetkilere sahiptir. */
+export const isHoca = (p) => p?.role === 'hoca';
+/** Ünvanıyla birlikte ad, ör. "Doç. Dr. Ad Soyad". */
+export const displayName = (p) => (p ? (p.title ? `${p.title} ${p.name}` : p.name) : '');
+
+/** Hoca ekler. */
+export function addHoca(state, { id, name, title = '' }) {
+  const order = state.people.reduce((m, p) => Math.max(m, p.order), 0) + 1;
+  return { ...state, people: [...state.people, { id, name, title, role: 'hoca', seniorityId: null, order, active: true, pinHash: null, photo: null }] };
+}
+
+/**
+ * Elle görev: sıraya bakmadan seçilen kişiye verir (hoca yetkisi).
+ * Sıra göstergesi değişmez; kişi kendi sırasında yine aynı yerde kalır.
+ */
+export function assignDirect(state, typeId, personId, { id, by = '', byId = null, note = '', dueDate = null, now = Date.now() } = {}) {
+  const type = state.taskTypes.find((t) => t.id === typeId);
+  const person = state.people.find((p) => p.id === personId);
+  if (!type) throw new Error('Görev türü bulunamadı.');
+  if (!person) throw new Error('Kişi bulunamadı.');
+  if (isHoca(person)) throw new Error('Hocaya görev verilemez.');
+  const sen = state.seniorities.find((s) => s.id === person.seniorityId);
+  return {
+    state,
+    assignment: {
+      id: id ?? `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      typeId,
+      typeName: type.name,
+      seniorityId: person.seniorityId,
+      seniorityName: sen?.name ?? '—',
+      personId: person.id,
+      personName: person.name,
+      by,
+      byId,
+      note,
+      dueDate: dueDate || null,
+      createdAt: now,
+      status: 'aktif',
+      skipped: [],
+      manual: true,
+      prevPointer: null,
+      pointer: null,
+    },
+  };
 }
 
 /** Kişiyi kendi kıdem sırasında bir yukarı (-1) veya aşağı (+1) taşır. */
@@ -165,7 +213,7 @@ export function changeSeniority(state, personId, seniorityId) {
 /** Bir kişinin görev verebileceği kıdemler: kendi kıdeminin altındakiler. Kişi ekipte değilse hepsi. */
 export function allowedSeniorities(state, giverId) {
   const giver = giverId && state.people.find((p) => p.id === giverId);
-  if (!giver) return state.seniorities.map((s) => s.id);
+  if (!giver || isHoca(giver)) return state.seniorities.map((s) => s.id);
   const idx = state.seniorities.findIndex((s) => s.id === giver.seniorityId);
   return state.seniorities.slice(idx + 1).map((s) => s.id);
 }
@@ -177,8 +225,8 @@ export function allowedSeniorities(state, giverId) {
 export function promoteAll(state) {
   const ids = state.seniorities.map((s) => s.id);
   const people = state.people
-    .map((p) => ({ ...p, seniorityId: ids[ids.indexOf(p.seniorityId) - 1] }))
-    .filter((p) => p.seniorityId);
+    .map((p) => (isHoca(p) ? p : { ...p, seniorityId: ids[ids.indexOf(p.seniorityId) - 1] }))
+    .filter((p) => isHoca(p) || p.seniorityId);
   return { ...state, people, pointers: {} };
 }
 
